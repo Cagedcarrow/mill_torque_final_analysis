@@ -10,7 +10,9 @@ rootDir = fileparts(outDir);
 
 dataFile = '';
 dataCandidates = {
+    fullfile(rootDir, 'matlab15.mat')
     fullfile(rootDir, 'matlab3.mat')
+    fullfile(rootDir, '轧机扭振-一热轧F2轧机', 'matlab15.mat')
     fullfile(rootDir, '轧机扭振-一热轧F2轧机', 'matlab3.mat')
     };
 for i = 1:numel(dataCandidates)
@@ -20,24 +22,26 @@ for i = 1:numel(dataCandidates)
     end
 end
 if isempty(dataFile)
-    error('未找到 matlab15.mat。');
+    error('未找到 matlab15.mat 或 matlab3.mat。');
 end
 
 info = whos('-file', dataFile);
 names = {info.name};
-if ~ismember('torque15', names)
-    error('MAT 文件中没有 torque15。');
+torqueVars = names(startsWith(names, 'torque'));
+if isempty(torqueVars)
+    error('MAT 文件中没有 torque* 变量。');
 end
+variableName = torqueVars{1};
 
-S = load(dataFile, 'torque15');
-torque = S.torque15;
+S = load(dataFile, variableName);
+torque = S.(variableName);
 if isempty(torque) || ~isnumeric(torque)
-    error('torque15 无法用于分析。');
+    error('%s 无法用于分析。', variableName);
 end
 
 torque = torque(:);
 if any(~isfinite(torque))
-    error('torque15 含有 NaN 或 Inf。');
+    error('%s 含有 NaN 或 Inf。', variableName);
 end
 
 N = numel(torque);
@@ -129,15 +133,26 @@ saveFFTFigure(freqAxis, amp1, peaks0to50, fullfile(outDir, '06_fft_frequency_pea
 
 writeResultTxt( ...
     fullfile(outDir, 'final_result.txt'), ...
-    dataFile, Fs, N, durationSec, overall, peakAbs, peakTime, ...
+    dataFile, variableName, Fs, N, durationSec, overall, peakAbs, peakTime, ...
     steady, steadyMeanAbs, tfaLabels, tfaPeaks, tfaValues, ...
     recommendedLabel, recommendedValue, mainFreq, mainAmp, refFreq, refAmp, refRatio, ...
     lowCut, highCut);
 
 writeBriefTxt( ...
     fullfile(outDir, 'analysis_result_brief.txt'), ...
-    dataFile, Fs, peakAbs, peakTime, steady, steadyMeanAbs, ...
+    dataFile, variableName, Fs, peakAbs, peakTime, steady, steadyMeanAbs, ...
     recommendedLabel, recommendedValue, mainFreq, refFreq, refRatio);
+
+writeMethodExplainTxt( ...
+    fullfile(outDir, 'analysis_method_explain.txt'), ...
+    dataFile, variableName, ...
+    Fs, N, durationSec, ...
+    lowCut, highCut, mainFreqHint, ...
+    overall, peakAbs, peakTime, ...
+    steady, steadyMeanAbs, steadyMean, steadyStd, steadyRms, steadyCv, ...
+    tfaLabels, tfaPeaks, tfaValues, recommendedLabel, recommendedValue, ...
+    mainFreq, mainAmp, refFreq, refAmp, refRatio, ...
+    p99, p995, p999);
 
 fprintf('轧机扭矩信号分析完成，结果已保存至 mill_torque_final_analysis 文件夹。\n');
 
@@ -429,7 +444,7 @@ exportgraphics(fig, outputPath, 'Resolution', 150);
 close(fig);
 end
 
-function writeResultTxt(outputPath, dataFile, Fs, N, durationSec, overall, peakAbs, peakTime, ...
+function writeResultTxt(outputPath, dataFile, variableName, Fs, N, durationSec, overall, peakAbs, peakTime, ...
     steady, steadyMeanAbs, tfaLabels, tfaPeaks, tfaValues, recommendedLabel, recommendedValue, ...
     mainFreq, mainAmp, refFreq, refAmp, refRatio, lowCut, highCut)
 fid = fopen(outputPath, 'w');
@@ -439,7 +454,7 @@ end
 cleanupObj = onCleanup(@() fclose(fid)); %#ok<NASGU>
 
 fprintf(fid, 'data_file=%s\n', dataFile);
-fprintf(fid, 'variable_name=torque15\n');
+fprintf(fid, 'variable_name=%s\n', variableName);
 fprintf(fid, 'Fs=%.6f\n', Fs);
 fprintf(fid, 'N=%d\n', N);
 fprintf(fid, 'duration=%.6f\n', durationSec);
@@ -469,7 +484,7 @@ fprintf(fid, 'denoise_band_high=%.6f\n', highCut);
 fprintf(fid, 'note=若 Fs 不是真实采样频率，则频率结果仅供方法参考。\n');
 end
 
-function writeBriefTxt(outputPath, dataFile, Fs, peakAbs, peakTime, steady, steadyMeanAbs, ...
+function writeBriefTxt(outputPath, dataFile, variableName, Fs, peakAbs, peakTime, steady, steadyMeanAbs, ...
     recommendedLabel, recommendedValue, mainFreq, refFreq, refRatio)
 fid = fopen(outputPath, 'w');
 if fid == -1
@@ -480,6 +495,7 @@ cleanupObj = onCleanup(@() fclose(fid)); %#ok<NASGU>
 fprintf(fid, '轧机扭矩信号分析简要结果\n');
 fprintf(fid, '========================\n');
 fprintf(fid, '数据文件：%s\n', dataFile);
+fprintf(fid, '分析变量：%s\n', variableName);
 fprintf(fid, '采样频率 Fs：%.0f Hz\n', Fs);
 fprintf(fid, '峰值扭矩：%.6f\n', peakAbs);
 fprintf(fid, '峰值时间：%.6f s\n', peakTime);
@@ -494,4 +510,105 @@ else
     fprintf(fid, '10~15 Hz 参考峰：未检测到\n');
 end
 fprintf(fid, '注意：若 Fs 不是真实采样频率，则频率结果仅供方法参考。\n');
+end
+
+function writeMethodExplainTxt(outputPath, dataFile, variableName, Fs, N, durationSec, ...
+    lowCut, highCut, mainFreqHint, ...
+    overall, peakAbs, peakTime, ...
+    steady, steadyMeanAbs, steadyMean, steadyStd, steadyRms, steadyCv, ...
+    tfaLabels, tfaPeaks, tfaValues, recommendedLabel, recommendedValue, ...
+    mainFreq, mainAmp, refFreq, refAmp, refRatio, ...
+    p99, p995, p999)
+fid = fopen(outputPath, 'w');
+if fid == -1
+    error('无法写入分析方法说明文件。');
+end
+cleanupObj = onCleanup(@() fclose(fid)); %#ok<NASGU>
+
+fprintf(fid, 'run_mill_torque_analysis.m 计算说明与参数意义\n');
+fprintf(fid, '=============================================\n\n');
+fprintf(fid, '数据文件：%s\n', dataFile);
+fprintf(fid, '分析变量：%s\n\n', variableName);
+
+fprintf(fid, '[一] 数据与基础统计\n');
+fprintf(fid, '1) 时间轴计算：t = (0:N-1)/Fs\n');
+fprintf(fid, '   - 当前 Fs = %.6f Hz, N = %d, 总时长 = %.6f s\n', Fs, N, durationSec);
+fprintf(fid, '   - 意义：把离散样本映射到物理时间，后续峰值时刻、稳态区间、频率分析都依赖此轴。\n');
+fprintf(fid, '2) 基础统计：max/min/mean/std/rms 直接对 torque15 计算。\n');
+fprintf(fid, '   - max = %.6f, min = %.6f, mean = %.6f, std = %.6f, rms = %.6f\n', ...
+    overall.maxValue, overall.minValue, overall.meanValue, overall.stdValue, overall.rmsValue);
+fprintf(fid, '   - 意义：描述扭矩整体水平、波动强度、能量大小。\n');
+fprintf(fid, '3) 峰值点：peak_abs = max(abs(torque))，峰值时刻 peak_time 由该点索引映射得到。\n');
+fprintf(fid, '   - peak_abs = %.6f, peak_time = %.6f s\n', peakAbs, peakTime);
+fprintf(fid, '   - 意义：反映极端载荷冲击，是安全裕度校核的核心输入。\n\n');
+
+fprintf(fid, '[二] 图像数据是怎么来的\n');
+fprintf(fid, '图1 01_raw_torque_signal.png\n');
+fprintf(fid, '   - 数据：原始 torque15 随时间绘制，并标记峰值点。\n');
+fprintf(fid, '   - 意义：看整体工况与瞬时冲击位置。\n');
+fprintf(fid, '图2 02_autocorrelation.png\n');
+fprintf(fid, '   - 预处理：preprocessed = detrend(torque - mean(torque))。\n');
+fprintf(fid, '   - 自相关：acf = xcorr(preprocessed, ''coeff'')，横轴 lag/Fs。\n');
+fprintf(fid, '   - 意义：识别周期性与相干结构，辅助判断扭振是否明显。\n');
+fprintf(fid, '图3 03_denoised_signal_compare.png\n');
+fprintf(fid, '   - 方法：FFT 后仅保留主频提示附近窄带分量，再 IFFT 得到 denoisedSignal。\n');
+fprintf(fid, '   - 当前主频提示 = %.6f Hz，带通保留范围 = [%.6f, %.6f] Hz\n', mainFreqHint, lowCut, highCut);
+fprintf(fid, '   - 意义：突出主导振动成分，便于与原信号对照。\n');
+fprintf(fid, '图4 04_tfa_comparison.png\n');
+fprintf(fid, '   - 先算稳态平均绝对扭矩 steady_mean_abs，再算不同峰值定义下 TFA = peak/steady_mean_abs。\n');
+fprintf(fid, '   - 意义：比较“最极端峰值”与“统计稳健峰值”对安全系数的影响。\n');
+fprintf(fid, '图5 05_raw_with_steady_and_peak.png\n');
+fprintf(fid, '   - 数据：原始时域信号 + 自动稳态区间着色 + 峰值点。\n');
+fprintf(fid, '   - 意义：直接查看稳态判定是否合理，峰值是否发生在稳态内/外。\n');
+fprintf(fid, '图6 06_fft_frequency_peaks.png\n');
+fprintf(fid, '   - 方法：单边幅频谱，0~50 Hz 内取前10个峰。\n');
+fprintf(fid, '   - 意义：定位主扭振频率及低频结构，支持传动链动态诊断。\n\n');
+
+fprintf(fid, '[三] 稳态段参数怎么计算、有什么意义\n');
+fprintf(fid, '1) 滑窗设置：窗口 %.3f s，步长 %.3f s（脚本内固定 5.0 s 和 0.5 s）。\n', 5.0, 0.5);
+fprintf(fid, '2) 每个窗口计算 meanAbs、rms、std、cv(std/|mean|)。\n');
+fprintf(fid, '3) 综合评分：\n');
+fprintf(fid, '   score = 0.45*norm(meanAbs) + 0.20*norm(rms) + 0.15*(1-norm(std)) + 0.20*(1-norm(cv))\n');
+fprintf(fid, '   再结合分位阈值筛选“好窗口”，并按连续块综合评分选最终稳态段。\n');
+fprintf(fid, '4) 当前稳态结果：\n');
+fprintf(fid, '   - 稳态区间 = %.6f s ~ %.6f s\n', steady.startTime, steady.endTime);
+fprintf(fid, '   - steady_mean_abs = %.6f\n', steadyMeanAbs);
+fprintf(fid, '   - steady_mean = %.6f, steady_std = %.6f, steady_rms = %.6f, steady_cv = %.6f\n', ...
+    steadyMean, steadyStd, steadyRms, steadyCv);
+fprintf(fid, '5) 意义：稳态段代表正常轧制的基准负载，用于归一化峰值与计算 TFA。\n\n');
+
+fprintf(fid, '[四] TFA 参数怎么计算、有什么意义\n');
+fprintf(fid, '定义：TFA = 峰值扭矩 / 稳态平均绝对扭矩。\n');
+fprintf(fid, '峰值来源：\n');
+fprintf(fid, '   - TFA_max  使用 |torque| 最大值\n');
+fprintf(fid, '   - TFA_99   使用 |torque| 的 99%% 分位\n');
+fprintf(fid, '   - TFA_995  使用 |torque| 的 99.5%% 分位\n');
+fprintf(fid, '   - TFA_999  使用 |torque| 的 99.9%% 分位\n');
+fprintf(fid, '当前分位峰值：p99 = %.6f, p995 = %.6f, p999 = %.6f\n', p99, p995, p999);
+for i = 1:numel(tfaLabels)
+    fprintf(fid, '   - %s_peak = %.6f, %s = %.6f\n', tfaLabels{i}, tfaPeaks(i), tfaLabels{i}, tfaValues(i));
+end
+fprintf(fid, '推荐值：%s = %.6f\n', recommendedLabel, recommendedValue);
+fprintf(fid, '意义：TFA 越大，说明瞬态冲击相对稳态越强，疲劳与过载风险越高。\n');
+fprintf(fid, '      99.5%% 分位通常比 max 更稳健，能降低偶发尖峰对结论的过度放大。\n\n');
+
+fprintf(fid, '[五] 频率参数怎么计算、有什么意义\n');
+fprintf(fid, '1) 对 preprocessed 做单边 FFT，得到频率-幅值谱。\n');
+fprintf(fid, '2) 在 5~30 Hz 内选幅值最大峰作为主扭振频率 main_frequency。\n');
+fprintf(fid, '   - main_frequency = %.6f Hz, main_amp = %.6f\n', mainFreq, mainAmp);
+fprintf(fid, '3) 在 10~15 Hz 内取参考峰（如存在）并计算相对主峰比值。\n');
+if isfinite(refFreq)
+    fprintf(fid, '   - reference_freq_10_15 = %.6f Hz, reference_amp = %.6f, ratio = %.6f\n', ...
+        refFreq, refAmp, refRatio);
+else
+    fprintf(fid, '   - 10~15 Hz 未检测到参考峰。\n');
+end
+fprintf(fid, '4) 意义：\n');
+fprintf(fid, '   - 主频反映主导扭振模态，可用于判断是否接近结构/工艺激励频率。\n');
+fprintf(fid, '   - 10~15 Hz 参考峰用于对照特定经验频带的能量占比。\n\n');
+
+fprintf(fid, '[六] 结果使用建议\n');
+fprintf(fid, '1) 若有真实采样频率，优先替换脚本中的 Fs；频率结果对 Fs 很敏感。\n');
+fprintf(fid, '2) 工程报告中建议同时给出 TFA_max 与 TFA_995，分别代表保守上限和稳健评估。\n');
+fprintf(fid, '3) 若主频长期集中在同一频带且 TFA 偏大，应结合机架/传动链做共振与冲击源排查。\n');
 end
